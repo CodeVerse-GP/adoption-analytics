@@ -65,13 +65,37 @@ export class EventsQueue {
         `adoption-analytics-backend: flushed ${batch.length} events (${task.reason})`,
       );
     } catch (err) {
+      // PostgreSQL "data exception" errors (class 22) are deterministic:
+      // retrying the same batch would fail forever, so insert row by row
+      // and drop only the offending events.
+      if (String((err as { code?: unknown }).code ?? '').startsWith('22')) {
+        let dropped = 0;
+        for (const event of batch) {
+          try {
+            await this.db.recordEvents([event]);
+          } catch (rowErr) {
+            dropped++;
+            this.logger.warn(
+              `adoption-analytics-backend: dropped invalid event (${
+                event.action
+              }): ${(rowErr as Error).message.slice(-200)}`,
+            );
+          }
+        }
+        this.logger.warn(
+          `adoption-analytics-backend: batch insert failed (${task.reason}), retried per row and dropped ${dropped} of ${batch.length} events`,
+        );
+        return;
+      }
       // Requeue the batch so a transient DB blip doesn't lose events.
       // The bounded MAX_BUFFER_SIZE below caps memory in prolonged outages.
       this.buffer = [...batch, ...this.buffer].slice(-MAX_BUFFER_SIZE * 2);
       this.logger.error(
         `adoption-analytics-backend: flush failed (${
           task.reason
-        }), re-buffered ${batch.length} events: ${(err as Error).message}`,
+        }), re-buffered ${batch.length} events: ${(err as Error).message.slice(
+          -300,
+        )}`,
       );
     }
   }
