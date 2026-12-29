@@ -22,6 +22,16 @@ type Options = {
   logger: LoggerService;
 };
 
+// Columns may still be varchar(255) on databases that skipped the widening
+// migration, so cap at the narrowest known length.
+function truncate(value: string, max: number): string;
+function truncate(value: string | undefined, max: number): string | undefined;
+function truncate(value: string | undefined, max: number) {
+  return value !== undefined && value.length > max
+    ? value.slice(0, max)
+    : value;
+}
+
 export type PersistedEvent = AdoptionAnalyticsEvent & { userRef: string };
 
 type EventRow = {
@@ -72,12 +82,12 @@ export class AdoptionAnalyticsDatabase {
   async recordEvents(events: PersistedEvent[]): Promise<void> {
     if (events.length === 0) return;
     const rows: EventRow[] = events.map(e => ({
-      user_ref: e.userRef,
-      action: e.action,
-      subject: e.subject,
-      plugin_id: e.pluginId ?? null,
-      pathname: e.pathname ?? null,
-      session_id: e.sessionId ?? null,
+      user_ref: truncate(e.userRef, 255),
+      action: truncate(e.action, 255),
+      subject: truncate(e.subject, 255),
+      plugin_id: truncate(e.pluginId, 255) ?? null,
+      pathname: truncate(e.pathname, 255) ?? null,
+      session_id: truncate(e.sessionId, 255) ?? null,
       value: e.value ?? null,
       timestamp: new Date(e.timestamp),
     }));
